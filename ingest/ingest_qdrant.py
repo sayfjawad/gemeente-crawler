@@ -1,4 +1,4 @@
-import os, json, math
+import os, json, math, uuid
 from typing import List, Dict
 from qdrant_client import QdrantClient
 from qdrant_client.http.models import Distance, VectorParams, PointStruct
@@ -27,7 +27,6 @@ def ensure_collection():
         print(f"Collection '{COLLECTION}' exists.")
 
 def chunk(text: str, size_tokens=600, overlap_tokens=60) -> List[str]:
-    # naive token-ish chunking by words
     words = text.split()
     chunks = []
     step = size_tokens - overlap_tokens
@@ -58,7 +57,8 @@ def load_docs(path: str):
                 continue
 
 def upsert_points(points: List[PointStruct]):
-    if not points: return
+    if not points:
+        return
     client.upsert(collection_name=COLLECTION, points=points)
 
 def main():
@@ -67,7 +67,6 @@ def main():
     ensure_collection()
 
     points: List[PointStruct] = []
-    idx = 0
     for doc in load_docs(DOCS_PATH):
         base_payload = {
             "url": doc.get("url"),
@@ -75,16 +74,20 @@ def main():
             "published_at": doc.get("published_at"),
             "site": doc.get("site"),
         }
-        text = doc.get("text","")
+        text = doc.get("text", "")
         parts = chunk(text)
         if not parts:
             continue
         vecs = embed(parts)
+
+        url = doc.get("url") or ""
         for j, (chunk_text, vec) in enumerate(zip(parts, vecs)):
-            pid = f"{doc['id']}-{j}"
+            # Use UUIDv5 so ids are valid + stable for the same (url, chunk_idx)
+            pid = uuid.uuid5(uuid.NAMESPACE_URL, f"{url}::{j}")
             payload = dict(base_payload)
             payload["text"] = chunk_text
-            points.append(PointStruct(id=pid, vector=vec.tolist(), payload=payload))
+            points.append(PointStruct(id=str(pid), vector=vec.tolist(), payload=payload))
+
             if len(points) >= 256:
                 upsert_points(points); points = []
         print(f"Ingested {len(parts)} chunks from: {doc.get('title','(no title)')}")
